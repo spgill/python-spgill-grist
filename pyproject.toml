@@ -1,0 +1,25 @@
+[project]
+name = "python-spgill-grist"
+description = "Simplistic ODM wrapper for Grist API."
+readme = "README.md"
+license = "MIT"
+classifiers = [
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+]
+authors = [{ name = "Samuel P. Gillispie II", email = "samuel@spgill.me" }]
+version = "0.0.0-beta.1"
+requires-python = ">= 3.11"
+dependencies = ["httpx ~= 0.28.1", "pydantic ~= 2.11.7", "furl ~= 2.1.4"]
+
+[project.urls]
+Repository = "https://github.com/spgill/python-spgill-grist"
+
+[build-system]
+requires = ["setuptools", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[tool.black]
+line-length = 79

@@ -1,0 +1,29 @@
+{
+  "editor.formatOnSave": true,
+  "editor.detectIndentation": false,
+  "[python]": {
+    "editor.tabSize": 4
+  },
+  "python.analysis.typeCheckingMode": "standard",
+
+  "workbench.colorCustomizations": {
+    "activityBar.activeBackground": "#1cd491",
+    "activityBar.background": "#1cd491",
+    "activityBar.foreground": "#15202b",
+    "activityBar.inactiveForeground": "#15202b99",
+    "activityBarBadge.background": "#b356e9",
+    "activityBarBadge.foreground": "#15202b",
+    "commandCenter.border": "#e7e7e799",
+    "sash.hoverBorder": "#1cd491",
+    "statusBar.background": "#16a772",
+    "statusBar.foreground": "#e7e7e7",
+    "statusBarItem.hoverBackground": "#1cd491",
+    "statusBarItem.remoteBackground": "#16a772",
+    "statusBarItem.remoteForeground": "#e7e7e7",
+    "titleBar.activeBackground": "#16a772",
+    "titleBar.activeForeground": "#e7e7e7",
+    "titleBar.inactiveBackground": "#16a77299",
+    "titleBar.inactiveForeground": "#e7e7e799"
+},
+  "peacock.remoteColor": "#16A772"
+}
