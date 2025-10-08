@@ -1,5 +1,6 @@
 # stdlib imports
-import asyncio
+import json
+import typing
 
 # vendor imports
 from furl import furl
@@ -11,17 +12,22 @@ class Connection:
     """A connection to a Grist API server."""
 
     def __init__(
-        self, base_url: str, /, headers: httpx._types.HeaderTypes = {}
+        self,
+        base_url: str,
+        /,
+        headers: httpx._types.HeaderTypes = {},
     ):
         self._base_url = furl(base_url)
         self._headers = headers
 
-    def _get_client(self):
-        return httpx.AsyncClient(headers=self._headers)
+        self._client = httpx.AsyncClient(headers=self._headers)
+
+    async def close(self):
+        await self._client.aclose()
 
 
 class Fields(pydantic.BaseModel):
-    """Superclass for record fields."""
+    """Superclass for defining the fields of a record."""
 
     pass
 
@@ -57,59 +63,164 @@ class _RecordPOSTResponse(pydantic.BaseModel):
 
 
 class Document:
-    """A single document to perform record queries against."""
+    """A single document in a Grist instance."""
 
     def __init__(self, connection: Connection, document_id: str):
-        self._connection = connection
-        self._doc_id = document_id
+        self.connection = connection
+        self.document_id = document_id
+
+    async def get_tables(self) -> list["Table"]:
+        """Fetch a list of all tables defined in the document."""
+        # Construct the URL for the request
+        url = self.connection._base_url / "docs" / self.document_id / "tables"
+
+        # Make the request and raise issue if encountered
+        response = await self.connection._client.get(url=str(url))
+        response.raise_for_status()
+
+        # Parse the response and return table objects
+        data = response.json()
+        tables: list[Table] = []
+        for entry in data.get("tables", []):
+            if id := entry.get("id", None):
+                tables.append(Table(self, id))
+
+        return tables
+
+
+FilterValues = str | int | float | bool | None
+
+# Could be _vastly_ improved by a "KeyOf" typing like TypeScript has, as
+# discribed in this discussion/proposal:
+# https://github.com/python/typing/discussions/1412
+FilterType = dict[str, list[FilterValues]]
+
+
+def _serialize_filter_arg(filter_arg: FilterType) -> str:
+    return json.dumps(filter_arg)
+
+
+class SortOptions(typing.TypedDict, total=False):
+    order: typing.Literal[-1, 1]
+    choice_order: bool
+    natural_sort: bool
+    empty_first: bool
+
+
+SortType = dict[str, typing.Literal[-1, 1] | SortOptions]
+
+
+def _serialize_sort_arg(sort_arg: SortType) -> str:
+    """Serialize the sort argument data struct into a query param string."""
+    column_list: list[str] = []
+
+    for name, options in sort_arg.items():
+        col: str
+
+        # If the option is just an int, we do the name with or without a "-"
+        if isinstance(options, int):
+            if options < 0:
+                col = f"-{name}"
+            else:
+                col = name
+
+        # Else, we build it up from the options dict
+        else:
+            if options.get("order", 1) < 0:
+                col = f"-{name}"
+            else:
+                col = name
+
+            if options.get("choice_order", False):
+                col += ":choiceOrder"
+
+            if options.get("natural_sort", False):
+                col += ":naturalSort"
+
+            if options.get("empty_first", False):
+                col += ":emptyFirst"
+
+        column_list.append(col)
+
+    return ",".join(column_list)
+
+
+class Table:
+    """A single table in a Grist document."""
+
+    def __init__(self, document: Document, table_id: str) -> None:
+        self.document = document
+        self.table_id = table_id
 
     async def get_records[T: Fields](
         self,
-        table_id: str,
-        record_type: type[T],
+        fields_type: type[T],
         /,
         hidden: bool = False,
         limit: int = 0,
+        filter: typing.Optional[FilterType] = None,
+        sort: typing.Optional[SortType] = None,
     ) -> list[RecordWithID[T]]:
         """Fetch a list of records from a table by ID."""
 
+        query_params: dict[str, str] = {
+            "hidden": "true" if hidden else "false",
+            "limit": str(limit),
+        }
+
+        if filter is not None:
+            query_params["filter"] = _serialize_filter_arg(filter)
+
+        if sort is not None:
+            query_params["sort"] = _serialize_sort_arg(sort)
+
         # Construct the URL for the request
         url = (
-            self._connection._base_url
+            self.document.connection._base_url
             / "docs"
-            / self._doc_id
+            / self.document.document_id
             / "tables"
-            / table_id
+            / self.table_id
             / "records"
-        ).add({"hidden": "true" if hidden else "false", "limit": limit})
+        ).add(query_params=query_params)
 
         # Make the request and raise issue if encountered
-        async with self._connection._get_client() as client:
-            response = await client.get(url=str(url))
-            response.raise_for_status()
+        response = await self.document.connection._client.get(url=str(url))
+        response.raise_for_status()
 
         # Parse the response and return the list
-        parsed = _RecordGETResponse[record_type].model_validate_json(
+        parsed = _RecordGETResponse[fields_type].model_validate_json(
             response.read()
         )
         return parsed.records
 
-    def get_records_blocking[T: Fields](
+    async def get_record[T: Fields](
         self,
-        table_id: str,
-        record_type: type[T],
+        fields_type: type[T],
+        id: int,
         /,
         hidden: bool = False,
-        limit: int = 0,
-    ) -> list[RecordWithID[T]]:
-        """Convenience method for calling `Document.get_records` in a synchronous manner."""
-
-        return asyncio.run(
-            self.get_records(table_id, record_type, hidden=hidden, limit=limit)
+    ) -> typing.Optional[RecordWithID[T]]:
+        """Get a single record by its ID."""
+        # Perform a regular query with a filter
+        recs = await self.get_records(
+            fields_type,
+            hidden=hidden,
+            limit=1,
+            filter={
+                "id": [
+                    id,
+                ]
+            },
         )
 
+        # If nothing is found, return None
+        if not recs:
+            return None
+        return recs[0]
+
     async def insert_records[T: Fields](
-        self, table_id: str, fields_list: list[T]
+        self, fields_list: list[T]
     ) -> list[RecordWithID[T]]:
         """
         Insert a list of fields into the given table as new records.
@@ -126,11 +237,11 @@ class Document:
 
         # Construct the URL for the request
         url = (
-            self._connection._base_url
+            self.document.connection._base_url
             / "docs"
-            / self._doc_id
+            / self.document.document_id
             / "tables"
-            / table_id
+            / self.table_id
             / "records"
         )
 
@@ -140,13 +251,12 @@ class Document:
         ).model_dump_json()
 
         # Make the request and raise issue if encountered
-        async with self._connection._get_client() as client:
-            response = await client.post(
-                url=str(url),
-                content=payload,
-                headers={"Content-Type": "application/json"},
-            )
-            response.raise_for_status()
+        response = await self.document.connection._client.post(
+            url=str(url),
+            content=payload,
+            headers={"Content-Type": "application/json"},
+        )
+        response.raise_for_status()
 
         # Parse the response to receive the ID's of the inserted records
         record_ids = _RecordPOSTResponse.model_validate_json(
@@ -159,23 +269,32 @@ class Document:
             for i, fields in enumerate(fields_list)
         ]
 
-    def insert_records_blocking[T: Fields](
-        self, table_id: str, fields_list: list[T]
-    ) -> list[RecordWithID[T]]:
-        """Convenience method for calling `Document.insert_records` in a synchronous manner."""
-
-        return asyncio.run(self.insert_records(table_id, fields_list))
-
-    async def insert_one_record[T: Fields](
-        self, table_id: str, fields: T
-    ) -> RecordWithID[T]:
+    async def insert_one_record[T: Fields](self, fields: T) -> RecordWithID[T]:
         """Convenience method for inserting just one record."""
 
-        return (await self.insert_records(table_id, [fields]))[0]
+        return (await self.insert_records([fields]))[0]
 
-    def insert_one_record_blocking[T: Fields](
-        self, table_id: str, fields: T
-    ) -> RecordWithID[T]:
-        """Convenience method for calling `Document.insert_one_record` in a synchronous manner."""
+    async def modify_records[T: Fields](
+        self, records_list: list[RecordWithID[T]]
+    ) -> None:
+        """Update one or more records in place, by ID."""
+        # Construct the URL for the request
+        url = (
+            self.document.connection._base_url
+            / "docs"
+            / self.document.document_id
+            / "tables"
+            / self.table_id
+            / "records"
+        )
 
-        return asyncio.run(self.insert_one_record(table_id, fields))
+        # Construct the payload from all of the records provided
+        payload = _RecordGETResponse(records=records_list).model_dump_json()
+
+        # Make the PATCH request and raise issue if encountered
+        response = await self.document.connection._client.patch(
+            url=str(url),
+            content=payload,
+            headers={"Content-Type": "application/json"},
+        )
+        response.raise_for_status()
