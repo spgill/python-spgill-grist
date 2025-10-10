@@ -130,16 +130,24 @@ class Document:
     """A single document in a Grist instance."""
 
     def __init__(self, connection: Connection, document_id: str):
-        self.connection = connection
+        self._connection = connection
         self.document_id = document_id
+
+    def replace_connection(self, connection: Connection):
+        """
+        Replace the connection object used by this document and all child objects.
+
+        Make sure to close the old connection object!
+        """
+        self._connection = connection
 
     async def get_tables(self) -> list["Table"]:
         """Fetch a list of all tables defined in the document."""
         # Construct the URL for the request
-        url = self.connection._base_url / "docs" / self.document_id / "tables"
+        url = self._connection._base_url / "docs" / self.document_id / "tables"
 
         # Make the request and raise issue if encountered
-        response = await self.connection._client.get(url=str(url))
+        response = await self._connection._client.get(url=str(url))
         response.raise_for_status()
 
         # Parse the response and return table objects
@@ -176,14 +184,14 @@ class Document:
 
         # Construct the URL for the request
         url = (
-            self.connection._base_url
+            self._connection._base_url
             / "docs"
             / self.document_id
             / "attachments"
         ).add(query_params=query_params)
 
         # Make the request and raise issue if encountered
-        response = await self.connection._client.get(url=str(url))
+        response = await self._connection._client.get(url=str(url))
         response.raise_for_status()
 
         # Parse the response and return the list
@@ -196,7 +204,7 @@ class Document:
         """Fetch the metadata of a single attachment, by ID."""
         # Construct the URL for the request
         url = (
-            self.connection._base_url
+            self._connection._base_url
             / "docs"
             / self.document_id
             / "attachments"
@@ -204,7 +212,7 @@ class Document:
         )
 
         # Make the request and raise issue if encountered
-        response = await self.connection._client.get(url=str(url))
+        response = await self._connection._client.get(url=str(url))
         response.raise_for_status()
 
         # Parse the response and return the list
@@ -216,7 +224,7 @@ class Document:
         """Download the contents of an attachment, by ID."""
         # Construct the URL for the request
         url = (
-            self.connection._base_url
+            self._connection._base_url
             / "docs"
             / self.document_id
             / "attachments"
@@ -225,7 +233,7 @@ class Document:
         )
 
         # Stream the response into the file object
-        async with self.connection._client.stream(
+        async with self._connection._client.stream(
             method="GET", url=str(url)
         ) as response:
             async for chunk in response.aiter_bytes():
@@ -241,7 +249,7 @@ class Document:
         """
         # Construct the URL for the request
         url = (
-            self.connection._base_url
+            self._connection._base_url
             / "docs"
             / self.document_id
             / "attachments"
@@ -249,7 +257,7 @@ class Document:
         ).add(query_params={"format": format})
 
         # Stream the response into the file object
-        async with self.connection._client.stream(
+        async with self._connection._client.stream(
             method="GET", url=str(url)
         ) as response:
             async for chunk in response.aiter_bytes():
@@ -287,7 +295,7 @@ class Table:
 
         # Construct the URL for the request
         url = (
-            self.document.connection._base_url
+            self.document._connection._base_url
             / "docs"
             / self.document.document_id
             / "tables"
@@ -296,7 +304,7 @@ class Table:
         ).add(query_params=query_params)
 
         # Make the request and raise issue if encountered
-        response = await self.document.connection._client.get(url=str(url))
+        response = await self.document._connection._client.get(url=str(url))
         response.raise_for_status()
 
         # Parse the response and return the list
@@ -348,7 +356,7 @@ class Table:
 
         # Construct the URL for the request
         url = (
-            self.document.connection._base_url
+            self.document._connection._base_url
             / "docs"
             / self.document.document_id
             / "tables"
@@ -362,7 +370,7 @@ class Table:
         ).model_dump_json()
 
         # Make the request and raise issue if encountered
-        response = await self.document.connection._client.post(
+        response = await self.document._connection._client.post(
             url=str(url),
             content=payload,
             headers={"Content-Type": "application/json"},
@@ -391,7 +399,7 @@ class Table:
         """Update one or more records in place, by ID."""
         # Construct the URL for the request
         url = (
-            self.document.connection._base_url
+            self.document._connection._base_url
             / "docs"
             / self.document.document_id
             / "tables"
@@ -403,7 +411,7 @@ class Table:
         payload = _RecordGETResponse(records=records_list).model_dump_json()
 
         # Make the PATCH request and raise issue if encountered
-        response = await self.document.connection._client.patch(
+        response = await self.document._connection._client.patch(
             url=str(url),
             content=payload,
             headers={"Content-Type": "application/json"},
