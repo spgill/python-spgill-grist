@@ -1,4 +1,5 @@
 # stdlib imports
+import datetime
 import json
 import typing
 
@@ -6,86 +7,6 @@ import typing
 from furl import furl
 import httpx
 import pydantic
-
-
-class Connection:
-    """A connection to a Grist API server."""
-
-    def __init__(
-        self,
-        base_url: str,
-        /,
-        headers: httpx._types.HeaderTypes = {},
-    ):
-        self._base_url = furl(base_url)
-        self._headers = headers
-
-        self._client = httpx.AsyncClient(headers=self._headers)
-
-    async def close(self):
-        await self._client.aclose()
-
-
-class Fields(pydantic.BaseModel):
-    """Superclass for defining the fields of a record."""
-
-    pass
-
-
-class Record[T: Fields](pydantic.BaseModel):
-    """A single record with only fields (no ID)."""
-
-    fields: T
-
-
-class OnlyID(pydantic.BaseModel):
-    """A single record with only an ID (no fields)."""
-
-    id: int
-
-
-class RecordWithID[T: Fields](Record[T], OnlyID):
-    """A single record with both ID and fields."""
-
-    pass
-
-
-class _RecordGETResponse[T: Fields](pydantic.BaseModel):
-    records: list[RecordWithID[T]]
-
-
-class _RecordPOSTPayload[T: Fields](pydantic.BaseModel):
-    records: list[Record[T]]
-
-
-class _RecordPOSTResponse(pydantic.BaseModel):
-    records: list[OnlyID]
-
-
-class Document:
-    """A single document in a Grist instance."""
-
-    def __init__(self, connection: Connection, document_id: str):
-        self.connection = connection
-        self.document_id = document_id
-
-    async def get_tables(self) -> list["Table"]:
-        """Fetch a list of all tables defined in the document."""
-        # Construct the URL for the request
-        url = self.connection._base_url / "docs" / self.document_id / "tables"
-
-        # Make the request and raise issue if encountered
-        response = await self.connection._client.get(url=str(url))
-        response.raise_for_status()
-
-        # Parse the response and return table objects
-        data = response.json()
-        tables: list[Table] = []
-        for entry in data.get("tables", []):
-            if id := entry.get("id", None):
-                tables.append(Table(self, id))
-
-        return tables
 
 
 FilterValues = str | int | float | bool | None
@@ -143,6 +64,196 @@ def _serialize_sort_arg(sort_arg: SortType) -> str:
         column_list.append(col)
 
     return ",".join(column_list)
+
+
+class Connection:
+    """A connection to a Grist API server."""
+
+    def __init__(
+        self,
+        base_url: str,
+        /,
+        headers: httpx._types.HeaderTypes = {},
+    ):
+        self._base_url = furl(base_url)
+        self._headers = headers
+
+        self._client = httpx.AsyncClient(headers=self._headers)
+
+    async def close(self):
+        await self._client.aclose()
+
+
+class Fields(pydantic.BaseModel):
+    """Superclass for defining the fields of a record."""
+
+    pass
+
+
+class Record[T: Fields](pydantic.BaseModel):
+    """A single record with only fields (no ID)."""
+
+    fields: T
+
+
+class OnlyID(pydantic.BaseModel):
+    """A single record with only an ID (no fields)."""
+
+    id: int
+
+
+class RecordWithID[T: Fields](Record[T], OnlyID):
+    """A single record with both ID and fields."""
+
+    pass
+
+
+class _RecordGETResponse[T: Fields](pydantic.BaseModel):
+    records: list[RecordWithID[T]]
+
+
+class _RecordPOSTPayload[T: Fields](pydantic.BaseModel):
+    records: list[Record[T]]
+
+
+class _RecordPOSTResponse(pydantic.BaseModel):
+    records: list[OnlyID]
+
+
+class AttachmentMetadata(Fields):
+    fileName: str
+    fileSize: int
+    timeUploaded: datetime.datetime
+
+
+class Document:
+    """A single document in a Grist instance."""
+
+    def __init__(self, connection: Connection, document_id: str):
+        self.connection = connection
+        self.document_id = document_id
+
+    async def get_tables(self) -> list["Table"]:
+        """Fetch a list of all tables defined in the document."""
+        # Construct the URL for the request
+        url = self.connection._base_url / "docs" / self.document_id / "tables"
+
+        # Make the request and raise issue if encountered
+        response = await self.connection._client.get(url=str(url))
+        response.raise_for_status()
+
+        # Parse the response and return table objects
+        data = response.json()
+        tables: list[Table] = []
+        for entry in data.get("tables", []):
+            if id := entry.get("id", None):
+                tables.append(Table(self, id))
+
+        return tables
+
+    async def get_attachments(
+        self,
+        /,
+        limit: int = 0,
+        filter: typing.Optional[FilterType] = None,
+        sort: typing.Optional[SortType] = None,
+    ) -> list[RecordWithID[AttachmentMetadata]]:
+        """
+        Get a list of all attachments currently in the document along with metadata.
+
+        May include attachments that are not currently referenced in any table,
+        if they have not yet been cleaned up.
+        """
+        query_params: dict[str, str] = {
+            "limit": str(limit),
+        }
+
+        if filter is not None:
+            query_params["filter"] = _serialize_filter_arg(filter)
+
+        if sort is not None:
+            query_params["sort"] = _serialize_sort_arg(sort)
+
+        # Construct the URL for the request
+        url = (
+            self.connection._base_url
+            / "docs"
+            / self.document_id
+            / "attachments"
+        ).add(query_params=query_params)
+
+        # Make the request and raise issue if encountered
+        response = await self.connection._client.get(url=str(url))
+        response.raise_for_status()
+
+        # Parse the response and return the list
+        parsed = _RecordGETResponse[AttachmentMetadata].model_validate_json(
+            response.read()
+        )
+        return parsed.records
+
+    async def get_attachment(self, attachment_id: int) -> AttachmentMetadata:
+        """Fetch the metadata of a single attachment, by ID."""
+        # Construct the URL for the request
+        url = (
+            self.connection._base_url
+            / "docs"
+            / self.document_id
+            / "attachments"
+            / str(attachment_id)
+        )
+
+        # Make the request and raise issue if encountered
+        response = await self.connection._client.get(url=str(url))
+        response.raise_for_status()
+
+        # Parse the response and return the list
+        return AttachmentMetadata.model_validate_json(response.read())
+
+    async def download_attachment(
+        self, attachment_id: int, file: typing.BinaryIO
+    ) -> None:
+        """Download the contents of an attachment, by ID."""
+        # Construct the URL for the request
+        url = (
+            self.connection._base_url
+            / "docs"
+            / self.document_id
+            / "attachments"
+            / str(attachment_id)
+            / "download"
+        )
+
+        # Stream the response into the file object
+        async with self.connection._client.stream(
+            method="GET", url=str(url)
+        ) as response:
+            async for chunk in response.aiter_bytes():
+                file.write(chunk)
+
+    async def download_attachments_archive(
+        self, format: typing.Literal["zip", "tar"], file: typing.BinaryIO
+    ) -> None:
+        """
+        Download the contents of all attachments in the document as an archive.
+
+        Caution: This may take a long time and use a lot of bandwidth!
+        """
+        # Construct the URL for the request
+        url = (
+            self.connection._base_url
+            / "docs"
+            / self.document_id
+            / "attachments"
+            / "archive"
+        ).add(query_params={"format": format})
+
+        # Stream the response into the file object
+        async with self.connection._client.stream(
+            method="GET", url=str(url)
+        ) as response:
+            async for chunk in response.aiter_bytes():
+                file.write(chunk)
 
 
 class Table:
