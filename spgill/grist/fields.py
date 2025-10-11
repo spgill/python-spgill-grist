@@ -11,16 +11,20 @@ class _ObjectCode(enum.Enum):
     List = "L"
 
 
-StringField = str
+_StringLike = typing.TypeVar("_StringLike", bound=str | enum.Enum)
+"""A string or enum value (as supported by pydantic)"""
+
+
+type StringField = str
 """Grist "String" field type. Empty cells are represented as an empty string."""
 
-NumericField = typing.Optional[float]
+type NumericField = typing.Optional[float]
 """Grist "Numeric" field type. Empty cells are `None`."""
 
-IntegerField = typing.Optional[int]
+type IntegerField = typing.Optional[int]
 """Grist "Integer" field type. Empty cells are `None`."""
 
-ToggleField = bool
+type ToggleField = bool
 """Grist "Toggle" field type. Empty cells are the default value of `False`."""
 
 
@@ -38,7 +42,7 @@ def _serialize_date(
     )
 
 
-DateField = typing.Annotated[
+type DateField = typing.Annotated[
     typing.Optional[datetime.date], pydantic.PlainSerializer(_serialize_date)
 ]
 """Grist "Date" field type. Empty cells are `None`."""
@@ -54,15 +58,11 @@ def _serialize_datetime(
     return int(value.timestamp())
 
 
-DateTimeField = typing.Annotated[
+type DateTimeField = typing.Annotated[
     typing.Optional[datetime.datetime],
     pydantic.PlainSerializer(_serialize_datetime),
 ]
 """Grist "DateTime" field type. Empty cells are `None`."""
-
-
-_StringLike = typing.TypeVar("_StringLike")
-"""Any string-like type that Pydantic supports."""
 
 
 def _coerce_choice(
@@ -84,7 +84,7 @@ def _serialize_choice(
     return pyd_value
 
 
-ChoiceField = typing.Annotated[
+type ChoiceField[_StringLike] = typing.Annotated[
     typing.Optional[_StringLike],
     pydantic.BeforeValidator(_coerce_choice),
     pydantic.WrapSerializer(_serialize_choice),
@@ -118,7 +118,7 @@ def _serialize_choice_list(
     return [_ObjectCode.List.value] + pyd_value
 
 
-ChoiceListField = typing.Annotated[
+type ChoiceListField[_StringLike] = typing.Annotated[
     list[_StringLike],
     pydantic.BeforeValidator(_coerce_choice_list),
     pydantic.WrapSerializer(_serialize_choice_list),
@@ -140,7 +140,7 @@ def _serialize_ref(
     return value
 
 
-ReferenceField = typing.Annotated[
+type ReferenceField = typing.Annotated[
     typing.Optional[int],
     pydantic.BeforeValidator(_coerce_ref),
     pydantic.PlainSerializer(_serialize_ref),
@@ -169,12 +169,12 @@ def _serialize_ref_list(value: list[int]) -> typing.Optional[list[str | int]]:
     return [_ObjectCode.List.value] + value
 
 
-ReferenceListField = typing.Annotated[
+type ReferenceListField = typing.Annotated[
     list[int],
     pydantic.BeforeValidator(_coerce_ref_list),
     pydantic.PlainSerializer(_serialize_ref_list),
 ]
 """Grist "Reference List" field type. Empty cells are coerced to an empty list `[]`."""
 
-AttachmentField = ReferenceListField
+type AttachmentField = ReferenceListField
 """Grist "Attachment" field type. Empty cells are coerced to an empty list `[]`. (Alias of `ReferenceListField`)"""
