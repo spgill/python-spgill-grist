@@ -1,9 +1,14 @@
 # stdlib imports
 import datetime
+import enum
 import typing
 
 # vendor imports
 import pydantic
+
+
+class _ObjectCode(enum.Enum):
+    List = "L"
 
 
 StringField = str
@@ -90,10 +95,14 @@ ChoiceField = typing.Annotated[
 def _coerce_choice_list(
     value: typing.Optional[list[_StringLike]], info: pydantic.ValidationInfo
 ) -> list[_StringLike]:
-    print("value", value, "info", info)
     if value is None:
         return []
-    if value is not None and len(value) > 1 and value[0] == "L":
+    if (
+        info.mode == "json"
+        and value is not None
+        and len(value) > 0
+        and value[0] == _ObjectCode.List.value
+    ):
         return value[1:]
     return value
 
@@ -106,7 +115,7 @@ def _serialize_choice_list(
     pyd_value: list[str] = handler(value)
     if len(pyd_value) == 0:
         return None
-    return ["L"] + pyd_value
+    return [_ObjectCode.List.value] + pyd_value
 
 
 ChoiceListField = typing.Annotated[
@@ -140,11 +149,16 @@ ReferenceField = typing.Annotated[
 
 
 def _coerce_ref_list(
-    value: typing.Optional[list[typing.Any]],
+    value: typing.Optional[list[typing.Any]], info: pydantic.ValidationInfo
 ) -> list[int]:
     if value is None:
         return []
-    if value is not None and len(value) > 1 and value[0] == "L":
+    if (
+        info.mode == "json"
+        and value is not None
+        and len(value) > 0
+        and value[0] == _ObjectCode.List.value
+    ):
         return value[1:]
     return value
 
@@ -152,7 +166,7 @@ def _coerce_ref_list(
 def _serialize_ref_list(value: list[int]) -> typing.Optional[list[str | int]]:
     if len(value) == 0:
         return None
-    return ["L"] + value
+    return [_ObjectCode.List.value] + value
 
 
 ReferenceListField = typing.Annotated[
