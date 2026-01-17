@@ -10,9 +10,9 @@ classifiers = [
     "Programming Language :: Python :: 3",
 ]
 authors = [{ name = "Samuel P. Gillispie II", email = "samuel@spgill.me" }]
-version = "1.2.0"
+version = "1.2.1"
 requires-python = ">= 3.11"
-dependencies = ["httpx ~= 0.28.1", "pydantic ~= 2.11.7", "furl ~= 2.1.4"]
+dependencies = ["httpx ~= 0.28.1", "pydantic ~= 2.12.5", "furl ~= 2.1.4"]
 
 [project.urls]
 Repository = "https://github.com/spgill/python-spgill-grist"
