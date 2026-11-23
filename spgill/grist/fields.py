@@ -7,12 +7,49 @@ import typing
 import pydantic
 
 
-class _ObjectCode(enum.Enum):
+class GristObjCode(enum.Enum):
+    """
+    Enum representing the type of Grist object codes that can be found in cell values.
+    Most of these are not currently recognized/handled by this module.
+
+    https://support.getgrist.com/code/modules/GristData/#cellvalue
+    """
+
     List = "L"
+    """List, e.g. ["L", "foo", "bar"] or ["L", 1, 2]"""
 
+    LookUp = "l"
+    """LookUp, as ["l", value, options]"""
 
-_StringLike = typing.TypeVar("_StringLike", bound=str | enum.Enum)
-"""A string or enum value (as supported by pydantic)"""
+    Dict = "O"
+    """Dict, as ["O", {key: value, ...}]"""
+
+    DateTimes = "D"
+    """DateTimes, as ["D", timestamp, timezone], e.g. ["D", 1704945919, "UTC"]"""
+
+    Date = "d"
+    """Date, as ["d", timestamp], e.g. ["d", 1704844800]"""
+
+    Censored = "C"
+    """Censored, as ["C"]"""
+
+    Reference = "R"
+    """Reference, as ["R", table_id, row_id], e.g. ["R", "People", 17]"""
+
+    ReferenceList = "r"
+    """ReferenceList, as ["r", table_id, row_id_list], e.g. ["r", "People", [1,2]]"""
+
+    Exception = "E"
+    """Exception, as ["E", name, ...], e.g. ["E", "ValueError"]"""
+
+    Pending = "P"
+    """Pending, as ["P"]"""
+
+    Unmarshallable = "U"
+    """Unmarshallable, as ["U", text_representation]"""
+
+    Version = "V"
+    """Version, as ["V", version_obj]"""
 
 
 type StringField = str
@@ -65,16 +102,16 @@ type DateTimeField = typing.Annotated[
 """Grist "DateTime" field type. Empty cells are `None`."""
 
 
-def _coerce_choice(
-    value: typing.Optional[_StringLike],
-) -> typing.Optional[_StringLike]:
+def _coerce_choice[T: str | enum.Enum](
+    value: typing.Optional[T],
+) -> typing.Optional[T]:
     if value == "":
         return None
     return value
 
 
-def _serialize_choice(
-    value: typing.Optional[_StringLike],
+def _serialize_choice[T: str | enum.Enum](
+    value: typing.Optional[T],
     handler: pydantic.SerializerFunctionWrapHandler,
 ) -> str:
     # Process with the default pydantic serializer first
@@ -84,42 +121,42 @@ def _serialize_choice(
     return pyd_value
 
 
-type ChoiceField[_StringLike] = typing.Annotated[
-    typing.Optional[_StringLike],
+type ChoiceField[T: str | enum.Enum = str] = typing.Annotated[
+    typing.Optional[T],
     pydantic.BeforeValidator(_coerce_choice),
     pydantic.WrapSerializer(_serialize_choice),
 ]
 """Grist "Choice" field type. Empty cells are coerced to `None`."""
 
 
-def _coerce_choice_list(
-    value: typing.Optional[list[_StringLike]], info: pydantic.ValidationInfo
-) -> list[_StringLike]:
+def _coerce_choice_list[T: str | enum.Enum](
+    value: typing.Optional[list[T]], info: pydantic.ValidationInfo
+) -> list[T]:
     if value is None:
         return []
     if (
         info.mode == "json"
         and value is not None
         and len(value) > 0
-        and value[0] == _ObjectCode.List.value
+        and value[0] == GristObjCode.List.value
     ):
         return value[1:]
     return value
 
 
-def _serialize_choice_list(
-    value: list[_StringLike],
+def _serialize_choice_list[T: str | enum.Enum](
+    value: list[T],
     handler: pydantic.SerializerFunctionWrapHandler,
 ) -> typing.Optional[list[str]]:
     # Process with the default pydantic serializer first
     pyd_value: list[str] = handler(value)
     if len(pyd_value) == 0:
         return None
-    return [_ObjectCode.List.value] + pyd_value
+    return [GristObjCode.List.value] + pyd_value
 
 
-type ChoiceListField[_StringLike] = typing.Annotated[
-    list[_StringLike],
+type ChoiceListField[T: str | enum.Enum = str] = typing.Annotated[
+    list[T],
     pydantic.BeforeValidator(_coerce_choice_list),
     pydantic.WrapSerializer(_serialize_choice_list),
 ]
@@ -157,7 +194,7 @@ def _coerce_ref_list(
         info.mode == "json"
         and value is not None
         and len(value) > 0
-        and value[0] == _ObjectCode.List.value
+        and value[0] == GristObjCode.List.value
     ):
         return value[1:]
     return value
@@ -166,7 +203,7 @@ def _coerce_ref_list(
 def _serialize_ref_list(value: list[int]) -> typing.Optional[list[str | int]]:
     if len(value) == 0:
         return None
-    return [_ObjectCode.List.value] + value
+    return [GristObjCode.List.value] + value
 
 
 type ReferenceListField = typing.Annotated[

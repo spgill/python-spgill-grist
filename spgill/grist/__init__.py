@@ -1,5 +1,4 @@
 # stdlib imports
-import datetime
 import json
 import typing
 
@@ -8,6 +7,8 @@ from furl import furl
 import httpx
 import pydantic
 
+# local imports
+from . import records
 
 FilterValues = str | int | float | bool | None
 
@@ -81,49 +82,12 @@ class Connection:
         self._client = httpx.AsyncClient(headers=self._headers)
 
     async def close(self):
+        """Close this connection to the API server."""
         await self._client.aclose()
 
-
-class Fields(pydantic.BaseModel):
-    """Superclass for defining the fields of a record."""
-
-    pass
-
-
-class Record[T: Fields](pydantic.BaseModel):
-    """A single record with only fields (no ID)."""
-
-    fields: T
-
-
-class OnlyID(pydantic.BaseModel):
-    """A single record with only an ID (no fields)."""
-
-    id: int
-
-
-class RecordWithID[T: Fields](Record[T], OnlyID):
-    """A single record with both ID and fields."""
-
-    pass
-
-
-class _RecordGETResponse[T: Fields](pydantic.BaseModel):
-    records: list[RecordWithID[T]]
-
-
-class _RecordPOSTPayload[T: Fields](pydantic.BaseModel):
-    records: list[Record[T]]
-
-
-class _RecordPOSTResponse(pydantic.BaseModel):
-    records: list[OnlyID]
-
-
-class AttachmentMetadata(Fields):
-    fileName: str
-    fileSize: int
-    timeUploaded: datetime.datetime
+    def document(self, document_id: str):
+        """Get a `Document` class attached to this connection."""
+        return Document(self, document_id)
 
 
 class Document:
@@ -141,8 +105,20 @@ class Document:
         """
         self._connection = connection
 
-    async def get_tables(self) -> list["Table"]:
-        """Fetch a list of all tables defined in the document."""
+    def table[T: records.RecordFields](
+        self, table_id: str, fields_type: type[T]
+    ) -> "Table[T]":
+        """Return a `Table` instance attached to this document and connection."""
+        return Table(self, table_id, fields_type)
+
+    async def get_tables(self) -> list["Table[records._UnknownFields]"]:
+        """
+        Fetch a list of all tables defined in the document.
+
+        Unfortunately, because there's no way to identify the `fields_type` for
+        tables fetched anonymously from the API, each `Table` will be
+        subscripted to the `_UnknownFields` type for their field parsing.
+        """
         # Construct the URL for the request
         url = self._connection._base_url / "docs" / self.document_id / "tables"
 
@@ -155,7 +131,7 @@ class Document:
         tables: list[Table] = []
         for entry in data.get("tables", []):
             if id := entry.get("id", None):
-                tables.append(Table(self, id))
+                tables.append(Table(self, id, records._UnknownFields))
 
         return tables
 
@@ -165,7 +141,7 @@ class Document:
         limit: int = 0,
         filter: typing.Optional[FilterType] = None,
         sort: typing.Optional[SortType] = None,
-    ) -> list[RecordWithID[AttachmentMetadata]]:
+    ) -> list[records.RecordWithID[records.AttachmentMetadata]]:
         """
         Get a list of all attachments currently in the document along with metadata.
 
@@ -195,12 +171,14 @@ class Document:
         response.raise_for_status()
 
         # Parse the response and return the list
-        parsed = _RecordGETResponse[AttachmentMetadata].model_validate_json(
-            response.read()
-        )
+        parsed = records._RecordGETResponse[
+            records.AttachmentMetadata
+        ].model_validate_json(response.read())
         return parsed.records
 
-    async def get_attachment(self, attachment_id: int) -> AttachmentMetadata:
+    async def get_attachment(
+        self, attachment_id: int
+    ) -> records.AttachmentMetadata:
         """Fetch the metadata of a single attachment, by ID."""
         # Construct the URL for the request
         url = (
@@ -216,7 +194,7 @@ class Document:
         response.raise_for_status()
 
         # Parse the response and return the list
-        return AttachmentMetadata.model_validate_json(response.read())
+        return records.AttachmentMetadata.model_validate_json(response.read())
 
     async def download_attachment(
         self, attachment_id: int, file: typing.BinaryIO
@@ -264,22 +242,31 @@ class Document:
                 file.write(chunk)
 
 
-class Table:
+class Table[T: records.RecordFields]:
     """A single table in a Grist document."""
 
-    def __init__(self, document: Document, table_id: str) -> None:
+    def __init__(
+        self,
+        document: Document,
+        table_id: str,
+        fields_type: type[T],
+    ) -> None:
         self.document = document
         self.table_id = table_id
 
-    async def get_records[T: Fields](
+        # Store the field type and create a re-usable adapter
+        self._fields_adapter = pydantic.TypeAdapter(
+            records._RecordGETResponse[fields_type]
+        )
+
+    async def get_records(
         self,
-        fields_type: type[T],
         /,
         hidden: bool = False,
         limit: int = 0,
         filter: typing.Optional[FilterType] = None,
         sort: typing.Optional[SortType] = None,
-    ) -> list[RecordWithID[T]]:
+    ) -> list[records.RecordWithID[T]]:
         """Fetch a list of records from a table by ID."""
 
         query_params: dict[str, str] = {
@@ -308,22 +295,18 @@ class Table:
         response.raise_for_status()
 
         # Parse the response and return the list
-        parsed = _RecordGETResponse[fields_type].model_validate_json(
-            response.read()
-        )
+        parsed = self._fields_adapter.validate_json(response.read())
         return parsed.records
 
-    async def get_record[T: Fields](
+    async def get_record(
         self,
-        fields_type: type[T],
         id: int,
         /,
         hidden: bool = False,
-    ) -> typing.Optional[RecordWithID[T]]:
+    ) -> typing.Optional[records.RecordWithID[T]]:
         """Get a single record by its ID."""
         # Perform a regular query with a filter
         recs = await self.get_records(
-            fields_type,
             hidden=hidden,
             limit=1,
             filter={
@@ -338,9 +321,9 @@ class Table:
             return None
         return recs[0]
 
-    async def insert_records[T: Fields](
+    async def insert_records(
         self, fields_list: list[T]
-    ) -> list[RecordWithID[T]]:
+    ) -> list[records.RecordWithID[T]]:
         """
         Insert a list of fields into the given table as new records.
 
@@ -365,8 +348,8 @@ class Table:
         )
 
         # Construct the payload from all of the records provided
-        payload = _RecordPOSTPayload(
-            records=[Record(fields=f) for f in fields_list]
+        payload = records._RecordPOSTPayload(
+            records=[records.Record(fields=f) for f in fields_list]
         ).model_dump_json()
 
         # Make the request and raise issue if encountered
@@ -378,23 +361,25 @@ class Table:
         response.raise_for_status()
 
         # Parse the response to receive the ID's of the inserted records
-        record_ids = _RecordPOSTResponse.model_validate_json(
+        record_ids = records._RecordPOSTResponse.model_validate_json(
             response.read()
         ).records
 
         # Merge the fields with their newly inserted IDs and return it
         return [
-            RecordWithID[type(fields)](id=record_ids[i].id, fields=fields)
+            records.RecordWithID[type(fields)](
+                id=record_ids[i].id, fields=fields
+            )
             for i, fields in enumerate(fields_list)
         ]
 
-    async def insert_one_record[T: Fields](self, fields: T) -> RecordWithID[T]:
+    async def insert_one_record(self, fields: T) -> records.RecordWithID[T]:
         """Convenience method for inserting just one record."""
 
         return (await self.insert_records([fields]))[0]
 
-    async def modify_records[T: Fields](
-        self, records_list: list[RecordWithID[T]]
+    async def modify_records(
+        self, records_list: list[records.RecordWithID[T]]
     ) -> None:
         """Update one or more records in place, by ID."""
         # Construct the URL for the request
@@ -408,7 +393,9 @@ class Table:
         )
 
         # Construct the payload from all of the records provided
-        payload = _RecordGETResponse(records=records_list).model_dump_json()
+        payload = records._RecordGETResponse(
+            records=records_list
+        ).model_dump_json()
 
         # Make the PATCH request and raise issue if encountered
         response = await self.document._connection._client.patch(
@@ -417,3 +404,8 @@ class Table:
             headers={"Content-Type": "application/json"},
         )
         response.raise_for_status()
+
+    async def modify_one_record(self, record: records.RecordWithID[T]) -> None:
+        """Convenience method for modifying just one record."""
+
+        return await self.modify_records([record])
